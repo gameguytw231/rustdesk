@@ -243,7 +243,44 @@ jobs:
 
       - name: Add flutter to PATH
         shell: pwsh
-        run: Add-Content -Path $env:GITHUB_PATH -Value "${{ steps.flutter.outputs['CACHE-PATH'] }}\bin"
+        run: |
+          # CACHE-PATH is the correct output of subosito/flutter-action, but its
+          # setup.sh needs unzip, which is missing on the windows-2025 runner:
+          # extraction silently failed, CACHE-PATH pointed at an empty directory,
+          # and later steps could not find flutter. Verify flutter.bat exists;
+          # if not, download and extract the official Flutter zip (with tar.exe)
+          # into CACHE-PATH before adding its bin directory to PATH.
+          $flutterRoot = "${{ steps.flutter.outputs['CACHE-PATH'] }}".Trim()
+          if (-not $flutterRoot) { $flutterRoot = $env:FLUTTER_ROOT }
+          $flutterBat = Join-Path $flutterRoot "bin\flutter.bat"
+          if (-not (Test-Path $flutterBat)) {
+            Write-Host "flutter.bat not found at $flutterBat; installing Flutter into $flutterRoot"
+            if ((Split-Path $flutterRoot -Leaf) -notmatch "^stable-(.+)-x64$") { throw "Cannot parse Flutter version from CACHE-PATH: $flutterRoot" }
+            $version = $Matches[1]
+            $zipName = "flutter_windows_$version-stable.zip"
+            $url = "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/$zipName"
+            $zipPath = Join-Path $env:RUNNER_TEMP $zipName
+            $extractDir = Join-Path $env:RUNNER_TEMP "flutter_extract"
+            Write-Host "Downloading $url"
+            curl.exe -L --fail --output $zipPath $url
+            if ($LASTEXITCODE -ne 0) { throw "Failed to download Flutter from $url" }
+            if (Test-Path $extractDir) { Remove-Item -Recurse -Force $extractDir }
+            New-Item -ItemType Directory -Force $extractDir | Out-Null
+            tar.exe -xf $zipPath -C $extractDir
+            if ($LASTEXITCODE -ne 0) { throw "Failed to extract $zipPath" }
+            $extracted = Join-Path $extractDir "flutter"
+            if (-not (Test-Path (Join-Path $extracted "bin\flutter.bat"))) { throw "Extracted Flutter SDK is missing bin\flutter.bat" }
+            New-Item -ItemType Directory -Force (Split-Path $flutterRoot -Parent) | Out-Null
+            if (Test-Path $flutterRoot) { Remove-Item -Recurse -Force $flutterRoot }
+            Move-Item $extracted $flutterRoot
+          }
+          if (-not (Test-Path $flutterBat)) { throw "flutter.bat still not found at $flutterBat" }
+          $flutterBin = Join-Path $flutterRoot "bin"
+          Write-Host "Adding flutter bin to PATH: $flutterBin"
+          Add-Content -Path $env:GITHUB_PATH -Value $flutterBin
+          Add-Content -Path $env:GITHUB_ENV -Value "FLUTTER_ROOT=$flutterRoot"
+          & $flutterBat --version
+          if ($LASTEXITCODE -ne 0) { throw "flutter --version failed with exit code $LASTEXITCODE" }
       - name: Force arm64 Dart SDK + engine
         # The x64 SDK subosito installs bundles an x64 Dart with a matching engine-dart-sdk.stamp,
         # so update_dart_sdk.ps1 short-circuits (stamp matches -> return) and keeps x64 Dart;
