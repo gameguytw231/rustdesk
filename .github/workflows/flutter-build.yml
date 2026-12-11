@@ -241,6 +241,9 @@ jobs:
           flutter-version: ${{ matrix.job.arch == 'aarch64' && env.FLUTTER_WINDOWS_ARM_VERSION || env.FLUTTER_VERSION }}
           architecture: x64
 
+      - name: Add flutter to PATH
+        shell: pwsh
+        run: Add-Content -Path $env:GITHUB_PATH -Value "${{ steps.flutter.outputs['CACHE-PATH'] }}\bin"
       - name: Force arm64 Dart SDK + engine
         # The x64 SDK subosito installs bundles an x64 Dart with a matching engine-dart-sdk.stamp,
         # so update_dart_sdk.ps1 short-circuits (stamp matches -> return) and keeps x64 Dart;
@@ -1777,13 +1780,14 @@ jobs:
         id: sign-rustdesk
         shell: bash
         env:
-          SIGNING_KEY_BASE64: ${{ secrets.ANDROID_SIGNING_KEY }}
+          SIGNING_KEY_BASE64_1: ${{ secrets.ANDROID_SIGNING_KEY_1 }}
+          SIGNING_KEY_BASE64_2: ${{ secrets.ANDROID_SIGNING_KEY_2 }}
           SIGNING_ALIAS: ${{ secrets.ANDROID_ALIAS }}
           SIGNING_KS_PASS: ${{ secrets.ANDROID_KEY_STORE_PASSWORD }}
           SIGNING_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          printf '%s' "$SIGNING_KEY_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/signingKey.jks"
+          printf '%s%s' "$SIGNING_KEY_BASE64_1" "$SIGNING_KEY_BASE64_2" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/signingKey.jks"
           echo "keystore bytes: $(stat -c%s "$RUNNER_TEMP/signingKey.jks")"
           IN="signed-apk/rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}${{ matrix.job.suffix }}.apk"
           ALIGNED="signed-apk/rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}-aligned.apk"
