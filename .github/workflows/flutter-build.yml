@@ -200,16 +200,6 @@ jobs:
               vcpkg-triplet: x64-windows-static,
               build-args: "--vram",
             }
-          - {
-              target: aarch64-pc-windows-msvc,
-              os: windows-11-arm,
-              arch: aarch64,
-              flutter-arch: arm64,
-              vcpkg-triplet: arm64-windows-static,
-              # vram is x86/x64-only (NVENC needs CUDA, Intel MediaSDK needs __rdtsc);
-              # no NV/Intel/AMD hardware exists on Windows-on-ARM, so vram stays disabled here.
-              build-args: "",
-            }
     steps:
       - name: Export GitHub Actions cache environment variables
         if: ${{ !inputs.upload-artifact }}
@@ -1527,20 +1517,6 @@ jobs:
               reltype: release,
               suffix: "",
             }
-          - {
-              arch: armv7,
-              target: armv7-linux-androideabi,
-              os: ubuntu-24.04,
-              reltype: release,
-              suffix: "",
-            }
-          - {
-              arch: x86_64,
-              target: x86_64-linux-android,
-              os: ubuntu-24.04,
-              reltype: release,
-              suffix: "",
-            }
     steps:
       - name: Free Disk Space (Ubuntu)
         uses: jlumbroso/free-disk-space@54081f138730dfa15788a46383842cd2f914a1be # v1.3.1
@@ -1796,19 +1772,28 @@ jobs:
           echo "ANDROID_SIGN_TOOL_VERSION=$BUILD_TOOL_VERSION" >> $GITHUB_ENV
           echo Last build tool version is: $BUILD_TOOL_VERSION
 
-      - uses: r0adkll/sign-android-release@349ebdef58775b1e0d8099458af0816dc79b6407 # v1
-        name: Sign app APK
+      - name: Sign app APK
         if: env.ANDROID_SIGNING_KEY != null
         id: sign-rustdesk
-        with:
-          releaseDirectory: ./signed-apk
-          signingKeyBase64: ${{ secrets.ANDROID_SIGNING_KEY }}
-          alias: ${{ secrets.ANDROID_ALIAS }}
-          keyStorePassword: ${{ secrets.ANDROID_KEY_STORE_PASSWORD }}
-          keyPassword: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
         env:
-          # env.ANDROID_SIGN_TOOL_VERSION is set by Step "Setup sign tool version variable"
-          BUILD_TOOLS_VERSION: ${{ env.ANDROID_SIGN_TOOL_VERSION }}
+          SIGNING_KEY_BASE64: ${{ secrets.ANDROID_SIGNING_KEY }}
+          SIGNING_ALIAS: ${{ secrets.ANDROID_ALIAS }}
+          SIGNING_KS_PASS: ${{ secrets.ANDROID_KEY_STORE_PASSWORD }}
+          SIGNING_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$SIGNING_KEY_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/signingKey.jks"
+          echo "keystore bytes: $(stat -c%s "$RUNNER_TEMP/signingKey.jks")"
+          IN="signed-apk/rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}${{ matrix.job.suffix }}.apk"
+          ALIGNED="signed-apk/rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}-aligned.apk"
+          OUT="signed-apk/rustdesk-${{ env.VERSION }}-${{ matrix.job.arch }}-signed.apk"
+          BT="/usr/local/lib/android/sdk/build-tools/${{ env.ANDROID_SIGN_TOOL_VERSION }}"
+          "$BT/zipalign" -f -p 4 "$IN" "$ALIGNED"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/signingKey.jks" --ks-type PKCS12 --ks-key-alias "$SIGNING_ALIAS" --ks-pass "pass:$SIGNING_KS_PASS" --key-pass "pass:$SIGNING_KEY_PASS" --out "$OUT" "$ALIGNED"
+          "$BT/apksigner" verify --verbose "$OUT"
+          rm -f "$RUNNER_TEMP/signingKey.jks"
+          echo "signedReleaseFile=$OUT" >> "$GITHUB_OUTPUT"
 
       - name: Upload Artifacts
         if: env.ANDROID_SIGNING_KEY != null && env.UPLOAD_ARTIFACT == 'true'
